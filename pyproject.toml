@@ -1,0 +1,27 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "pyblp-year-supply"
+version = "1.3.0+pricing.groups.1"
+description = "Local-market demand with common product prices across national or regional pricing groups"
+readme = "README.md"
+requires-python = ">=3.10"
+license = {file = "LICENSE.txt"}
+authors = [{name = "Mirlind Mustafa"}, {name = "Jeff Gortmaker"}, {name = "Christopher Conlon"}]
+dependencies = ["numpy>=1.23", "scipy>=1.9", "sympy>=1.9", "patsy>=0.5.3", "pyhdfe>=0.1.0"]
+
+[project.optional-dependencies]
+examples = ["pandas>=1.5", "threadpoolctl>=3.1"]
+test = ["pytest>=7", "pandas>=1.5", "threadpoolctl>=3.1"]
+
+[project.urls]
+Repository = "https://github.com/mmecon/pyblp_year_supply"
+Issues = "https://github.com/mmecon/pyblp_year_supply/issues"
+
+[tool.setuptools.packages.find]
+include = ["pyblp*"]
+
+[tool.setuptools.package-data]
+"pyblp.data" = ["*.csv"]

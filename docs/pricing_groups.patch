@@ -1,0 +1,1485 @@
+diff -ruN -x __pycache__ /private/tmp/claude-501/-Users-lindi--claude-spares-spare-w8hDUL/172278b6-849c-4b53-a11b-30029b82b202/scratchpad/pristine/pyblp/economies/economy.py pyblp/economies/economy.py
+--- /private/tmp/claude-501/-Users-lindi--claude-spares-spare-w8hDUL/172278b6-849c-4b53-a11b-30029b82b202/scratchpad/pristine/pyblp/economies/economy.py	2026-10-14 17:20:46
++++ pyblp/economies/economy.py	2026-11-21 23:55:40
+@@ -58,6 +58,14 @@
+     ED: int
+     ES: int
+     H: int
++    G: int
++    unique_pricing_ids: Array
++    _pricing_market_ids: Dict[Hashable, Array]
++    _market_pricing_ids: Dict[Hashable, Hashable]
++    _product_pricing_indices: Dict[Hashable, Array]
++    _pricing_product_indices: Array
++    _pricing_J: Dict[Hashable, int]
++    _market_weights: Dict[Hashable, float]
+     _lags: Optional[Array]
+     _second_lags: Optional[Array]
+     _market_indices: Dict[Hashable, int]
+@@ -124,6 +132,9 @@
+         self._max_J = max(i.size for i in self._product_market_indices.values())
+         self._max_I = max(i.size for i in self._agent_market_indices.values())
+ 
++        # identify pricing groups, within which firms set one price per product (supply-side aggregation)
++        self._initialize_pricing_groups()
++
+         # construct fixed effect absorption functions
+         self._absorb_demand_ids = self._absorb_supply_ids = None
+         if self.ED > 0:
+@@ -157,6 +168,103 @@
+             raise ValueError("costs_type must be 'linear' or 'log'.")
+         self.costs_type = costs_type
+ 
++    def _initialize_pricing_groups(self) -> None:
++        """Identify pricing groups, which are sets of markets within which each firm sets a single price per product.
++
++        By default (no pricing_ids), there are no pricing groups and the supply side is computed market-by-market, as in
++        standard pyBLP. With pricing_ids, the first-order conditions of firms are aggregated across all markets in a
++        pricing group: quantities and price derivatives are summed across markets with weights proportional to market
++        sizes, and products are matched across markets with the first column of product_ids.
++        """
++        self._pricing_market_ids = {}
++        self._market_pricing_ids = {}
++        self._product_pricing_indices = {}
++        self._pricing_product_indices = np.zeros(0, np.int64)
++        self._pricing_J = {}
++        self._market_weights = {}
++        if self.products.pricing_ids.shape[1] == 0:
++            self.unique_pricing_ids = np.zeros(0, np.object_)
++            self.G = 0
++            if self.products.market_sizes.shape[1] > 0:
++                warn("market_sizes were specified without pricing_ids, so they will be ignored.")
++            return
++
++        # products must be matched across markets within each pricing group
++        if self.products.product_ids.shape[1] == 0:
++            raise KeyError(
++                "When pricing_ids are specified, product_data must have a product_ids field. Its first column is used "
++                "to identify the same product across markets within a pricing group."
++            )
++
++        # identify the pricing group of each market
++        self.unique_pricing_ids = np.unique(self.products.pricing_ids.flatten())
++        self.G = self.unique_pricing_ids.size
++        for t in self.unique_market_ids:
++            self._market_pricing_ids[t] = self.products.pricing_ids[self._product_market_indices[t][0], 0]
++        for g in self.unique_pricing_ids:
++            self._pricing_market_ids[g] = np.array(
++                [t for t in self.unique_market_ids if self._market_pricing_ids[t] == g], np.object_
++            )
++
++        # index products within each pricing group
++        self._product_pricing_indices = get_indices(self.products.pricing_ids)
++        self._pricing_product_indices = np.zeros(self.N, np.int64)
++        for g, indices_g in self._product_pricing_indices.items():
++            unique_g, codes_g = np.unique(self.products.product_ids[indices_g, 0], return_inverse=True)
++            self._pricing_product_indices[indices_g] = codes_g.flatten()
++            self._pricing_J[g] = unique_g.size
++        for t, indices_t in self._product_market_indices.items():
++            codes_t = self._pricing_product_indices[indices_t]
++            if np.unique(codes_t).size != codes_t.size:
++                raise ValueError(
++                    f"When pricing_ids are specified, the first column of product_ids must uniquely identify products "
++                    f"within each market, but there are duplicates in market '{t}'."
++                )
++
++        # compute market weights, which are market sizes normalized to sum to one within each pricing group
++        if self.products.market_sizes.shape[1] == 0:
++            sizes = {t: 1.0 for t in self.unique_market_ids}
++        else:
++            sizes = {t: float(self.products.market_sizes[i[0], 0]) for t, i in self._product_market_indices.items()}
++        for g, market_ids_g in self._pricing_market_ids.items():
++            total_g = sum(sizes[t] for t in market_ids_g)
++            for t in market_ids_g:
++                self._market_weights[t] = sizes[t] / total_g
++
++        # firms should own the same products in all markets of a pricing group
++        if self.products.firm_ids.shape[1] > 0:
++            for g, indices_g in self._product_pricing_indices.items():
++                codes_g = self._pricing_product_indices[indices_g]
++                firm_ids_g = self.products.firm_ids[indices_g, 0]
++                for code in np.unique(codes_g):
++                    if np.unique(firm_ids_g[codes_g == code]).size > 1:
++                        warn(
++                            f"In pricing group '{g}', at least one product has different firm_ids across markets. "
++                            f"Ownership is applied market-by-market before aggregating first-order conditions."
++                        )
++                        break
++
++    def _warn_about_varying_prices(self) -> None:
++        """Warn if prices vary across markets for the same product within a pricing group."""
++        for g, indices_g in self._product_pricing_indices.items():
++            codes_g = self._pricing_product_indices[indices_g]
++            prices_g = self.products.prices[indices_g].flatten()
++            means_g = np.bincount(codes_g, prices_g) / np.bincount(codes_g)
++            if not np.allclose(prices_g, means_g[codes_g], rtol=1e-8, atol=1e-10):
++                warn(
++                    f"Prices vary across markets for at least one product in pricing group '{g}', but firms are assumed "
++                    f"to set one price per product in each pricing group. Marginal costs will be computed as each "
++                    f"market's price minus the pricing group's markup."
++                )
++                return
++
++    def _require_no_pricing_groups(self, name: str) -> None:
++        """Raise an error for functionality that has not been extended to pricing groups."""
++        if self.G > 0:
++            raise NotImplementedError(
++                f"{name} has not been extended to support pricing_ids (supply computed at the pricing group level)."
++            )
++
+     def __str__(self) -> str:
+         """Format economy information as a string."""
+         return "\n\n".join([self._format_dimensions(), self._format_formulations()])
+@@ -165,7 +273,7 @@
+         """Format information about the nonzero dimensions of the economy as a string."""
+         header: List[str] = []
+         values: List[str] = []
+-        for key in ['T', 'N', 'F', 'I', 'K1', 'K2', 'K3', 'D', 'MD', 'MS', 'MC', 'ED', 'ES', 'H']:
++        for key in ['T', 'G', 'N', 'F', 'I', 'K1', 'K2', 'K3', 'D', 'MD', 'MS', 'MC', 'ED', 'ES', 'H']:
+             value = getattr(self, key)
+             if value > 0:
+                 header.append(f" {key} ")
+diff -ruN -x __pycache__ /private/tmp/claude-501/-Users-lindi--claude-spares-spare-w8hDUL/172278b6-849c-4b53-a11b-30029b82b202/scratchpad/pristine/pyblp/economies/problem.py pyblp/economies/problem.py
+--- /private/tmp/claude-501/-Users-lindi--claude-spares-spare-w8hDUL/172278b6-849c-4b53-a11b-30029b82b202/scratchpad/pristine/pyblp/economies/problem.py	2026-10-14 17:20:46
++++ pyblp/economies/problem.py	2026-11-22 00:01:44
+@@ -16,9 +16,10 @@
+ from ..configurations.integration import Integration
+ from ..configurations.iteration import Iteration
+ from ..configurations.optimization import ObjectiveResults, Optimization, OptimizationProgress
++from ..markets.pricing_group import PricingGroupAccumulator
+ from ..markets.problem_market import ProblemMarket
+ from ..micro import MicroDataset, MicroMoment, Moments
+-from ..parameters import Parameters, PhiParameter
++from ..parameters import GammaParameter, Parameters, PhiParameter
+ from ..primitives import Agents, Products
+ from ..results.problem_results import ProblemResults
+ from ..utilities.algebra import precisely_invert, precisely_identify_collinearity
+@@ -1072,6 +1073,7 @@
+                 bool,
+                 bool,
+                 bool,
++                bool,
+             ]:
+                 """Build a market along with arguments used to compute delta, micro moment contributions, transformed
+                 marginal costs, and Jacobians.
+@@ -1098,8 +1100,52 @@
+                     compute_jacobians,
+                     compute_micro_covariances,
+                     detect_micro_collinearity,
++                    pricing_group_mode,
+                 )
+ 
++            # with pricing groups, the supply side is computed at the group level: market-level contributions to each
++            #   group's first-order conditions are accumulated as markets are solved, and once all of a group's markets
++            #   have been solved, transformed marginal costs and their Jacobian are computed for the group
++            pricing_group_mode = self.G > 0 and self.K3 > 0
++            solve_market_ids = self.unique_market_ids
++            pricing_accumulators: Dict[Hashable, PricingGroupAccumulator] = {}
++            gamma_characteristics: Dict[int, Array] = {}
++            if pricing_group_mode:
++                solve_market_ids = np.concatenate([self._pricing_market_ids[g] for g in self.unique_pricing_ids])
++                for g in self.unique_pricing_ids:
++                    pricing_accumulators[g] = PricingGroupAccumulator(self, g, parameters.P, compute_jacobians)
++                if compute_jacobians:
++                    for p, parameter in enumerate(parameters.unfixed):
++                        if isinstance(parameter, GammaParameter):
++                            gamma_characteristics[p] = parameter.get_product_characteristic(self)
++
++            def finalize_pricing_group(g: Hashable) -> None:
++                """Compute transformed marginal costs and their Jacobian for all products in a pricing group."""
++                accumulator = pricing_accumulators.pop(g)
++                indices_g = self._product_pricing_indices[g]
++                product_indices_g = self._pricing_product_indices[indices_g]
++                tilde_costs_g, clipped_costs_g, eta_g, capital_delta_inverse_g, tilde_costs_errors_g = (
++                    accumulator.safely_compute_tilde_costs(
++                        self.products.prices[indices_g], product_indices_g, self.costs_type, costs_bounds
++                    )
++                )
++                errors.extend(tilde_costs_errors_g)
++                tilde_costs[indices_g] = tilde_costs_g
++                clipped_costs[indices_g] = clipped_costs_g
++                if compute_jacobians:
++                    assert capital_delta_inverse_g is not None
++                    valid_tilde_costs_g = tilde_costs_g.copy()
++                    bad_index_g = ~np.isfinite(tilde_costs_g)
++                    valid_tilde_costs_g[bad_index_g] = progress.tilde_costs[indices_g][bad_index_g]
++                    omega_jacobian_g, omega_jacobian_errors_g = accumulator.safely_compute_omega_by_theta_jacobian(
++                        valid_tilde_costs_g, eta_g, capital_delta_inverse_g, product_indices_g, self.costs_type
++                    )
++                    errors.extend(omega_jacobian_errors_g)
++                    for p, characteristic in gamma_characteristics.items():
++                        omega_jacobian_g[:, [p]] = -characteristic[indices_g]
++                    omega_jacobian_g[clipped_costs_g.flat] = 0
++                    omega_jacobian[indices_g, :parameters.P] = omega_jacobian_g
++
+             # if necessary, identify micro datasets in which there could possibly be collinearity issues
+             parts_collinearity_candidates: Dict[MicroDataset, List[int]] = {}
+             if detect_micro_collinearity:
+@@ -1115,7 +1161,7 @@
+             parts_denominator_jacobian_mapping: Dict[Hashable, Array] = {}
+             parts_covariances_numerator_mapping: Dict[Hashable, Array] = {}
+             parts_collinearity_candidate_values: Dict[Hashable, Dict[MicroDataset, Array]] = {}
+-            generator = generate_items(self.unique_market_ids, market_factory, ProblemMarket.solve)
++            generator = generate_items(solve_market_ids, market_factory, ProblemMarket.solve)
+             for t, generated_t in generator:
+                 (
+                     delta_t,
+@@ -1132,6 +1178,7 @@
+                     tilde_costs_t,
+                     omega_jacobian_t,
+                     clipped_costs_t,
++                    pricing_contributions_t,
+                     errors_t,
+                 ) = generated_t
+ 
+@@ -1154,7 +1201,19 @@
+                             parts_collinearity_candidate_values[t][dataset] = np.column_stack(
+                                 [values_mapping_t[p][nonzero].flatten() for p in part_indices]
+                             )
+-                if self.K3 > 0:
++                if pricing_group_mode:
++                    assert pricing_contributions_t is not None
++                    g_t = self._market_pricing_ids[t]
++                    indices_t = self._product_market_indices[t]
++                    pricing_accumulators[g_t].add(
++                        self._pricing_product_indices[indices_t],
++                        self._market_weights[t],
++                        self.products.shares[indices_t],
++                        *pricing_contributions_t,
++                    )
++                    if pricing_accumulators[g_t].remaining == 0:
++                        finalize_pricing_group(g_t)
++                elif self.K3 > 0:
+                     tilde_costs[self._product_market_indices[t]] = tilde_costs_t
+                     clipped_costs[self._product_market_indices[t]] = clipped_costs_t
+                     if compute_jacobians:
+@@ -1814,6 +1873,30 @@
+               The value of the current row index indicates that this is the initial period for a product. Otherwise, the
+               value should correspond to the row that is the lagged version of the current row.
+ 
++        By default, firms are assumed to set prices separately in each market, so the supply side is computed
++        market-by-market. When markets are finer than the level at which prices are set (for example, markets are
++        municipality-years but firms set national prices each year), pricing groups can be specified:
++
++            - **pricing_ids** (`object, optional`) - IDs that associate markets with pricing groups (e.g., years, or
++              country-years). Every market must belong to exactly one pricing group, and firms set one price for each
++              product in each pricing group. Products are matched across the markets of a pricing group with the first
++              column of ``product_ids``, which is required and must be unique within each market. Firms' first-order
++              conditions are aggregated across all markets in a pricing group, so that the markup equation becomes
++
++              .. math:: \eta_g = \Delta_g^{-1} Q_g, \quad \Delta_g = \sum_{t \in g} w_t P_t' \Delta_t P_t, \quad
++                 Q_g = \sum_{t \in g} w_t P_t' s_t,
++
++              in which :math:`\Delta_t = -\mathscr{H}_t \odot (\partial s_t / \partial p_t)'` is the usual
++              market-level matrix, :math:`P_t` selects the pricing group's products that are available in market
++              :math:`t`, and :math:`w_t` is market :math:`t`'s share of the group's total market size. Marginal costs
++              are :math:`c_{jt} = p_{jt} - \eta_{g(t), j}`, so prices (and marginal costs) should be common across
++              markets within a pricing group. Supply-side moments are still formed with every product-market row,
++              so consider clustering standard errors (``clustering_ids``) at least at the pricing group-product level.
++
++            - **market_sizes** (`numeric, optional`) - Market sizes (e.g., population), which must be constant within
++              markets. They are only used to weight markets when aggregating first-order conditions within pricing
++              groups. By default, markets in a pricing group are weighted equally.
++
+         Finally, clustering groups can be specified to account for within-group correlation while updating the weighting
+         matrix and estimating standard errors:
+ 
+@@ -2108,6 +2191,10 @@
+ 
+         # detect any problems with the product data
+         self._detect_collinearity(add_exogenous)
++
++        # with pricing groups, firms set one price per product in each group, so prices should not vary within groups
++        if self.G > 0 and self.K3 > 0:
++            self._warn_about_varying_prices()
+ 
+         # output information about the initialized problem
+         output(f"Initialized the problem after {format_seconds(time.time() - start_time)}.")
+diff -ruN -x __pycache__ /private/tmp/claude-501/-Users-lindi--claude-spares-spare-w8hDUL/172278b6-849c-4b53-a11b-30029b82b202/scratchpad/pristine/pyblp/economies/simulation.py pyblp/economies/simulation.py
+--- /private/tmp/claude-501/-Users-lindi--claude-spares-spare-w8hDUL/172278b6-849c-4b53-a11b-30029b82b202/scratchpad/pristine/pyblp/economies/simulation.py	2026-10-14 17:20:46
++++ pyblp/economies/simulation.py	2026-11-22 00:03:09
+@@ -13,6 +13,7 @@
+ from ..configurations.formulation import Formulation
+ from ..configurations.integration import Integration
+ from ..configurations.iteration import Iteration
++from ..markets.pricing_group import PricingGroup
+ from ..markets.simulation_market import SimulationMarket
+ from ..parameters import Parameters
+ from ..primitives import Agents, Products
+@@ -31,6 +32,7 @@
+     output,
+     output_progress,
+     structure_matrices,
++    warn,
+ )
+ 
+ 
+@@ -125,6 +127,21 @@
+             - **product_ids** (`object, optional`) - IDs that identify products within markets. There can be multiple
+               columns.
+ 
++        By default, firms set prices separately in each market. When markets are finer than the level at which prices
++        are set (for example, markets are municipality-years but firms set national prices each year), pricing groups
++        can be specified:
++
++            - **pricing_ids** (`object, optional`) - IDs that associate markets with pricing groups (e.g., years, or
++              country-years). Firms choose one price for each product in each pricing group to maximize profits summed
++              over all of the group's markets, :math:`\sum_{t \in g} M_t \sum_{k \in f} (p_k - c_k) s_{kt}(p)`.
++              Products are matched across markets with the first column of ``product_ids``, which is required. Marginal
++              costs should be common across markets within a pricing group (a warning is raised otherwise). Iteration
++              routines that use analytic Jacobians are not supported when solving for prices in pricing groups.
++
++            - **market_sizes** (`numeric, optional`) - Market sizes :math:`M_t` (e.g., population), which must be
++              constant within markets. They are only used to weight markets within pricing groups. By default, markets
++              in a pricing group are weighted equally.
++
+         To specify unobservable autocorrelation with ``phi``, indices that define lags of the data must be specified:
+ 
+             - **lag_indices** : (`int, optional`) - Indices that take on values from :math:`0` to :math:`N - 1`, which
+@@ -491,6 +508,8 @@
+         nesting_ids = extract_matrix(product_data, 'nesting_ids')
+         product_ids = extract_matrix(product_data, 'product_ids')
+         clustering_ids = extract_matrix(product_data, 'clustering_ids')
++        pricing_ids = extract_matrix(product_data, 'pricing_ids')
++        market_sizes = extract_matrix(product_data, 'market_sizes')
+         lag_indices = extract_matrix(product_data, 'lag_indices')
+         ownership = extract_matrix(product_data, 'ownership')
+ 
+@@ -523,6 +542,8 @@
+             'nesting_ids': (nesting_ids, np.object_),
+             'product_ids': (product_ids, np.object_),
+             'clustering_ids': (clustering_ids, np.object_),
++            'pricing_ids': (pricing_ids, np.object_),
++            'market_sizes': (market_sizes, options.dtype),
+             'lag_indices': (lag_indices, np.int64),
+             'ownership': (ownership, options.dtype),
+             'shares': (shares, options.dtype),
+@@ -801,14 +822,44 @@
+         profit_gradient_norms: Optional[Dict[Hashable, Dict[Hashable, Array]]] = {} if compute_gradients else None
+         profit_hessians: Optional[Dict[Hashable, Dict[Hashable, Array]]] = {} if compute_hessians else None
+         profit_hessian_eigenvalues: Optional[Dict[Hashable, Dict[Hashable, Array]]] = {} if compute_hessians else None
+-        generator = generate_items(self.unique_market_ids, market_factory, SimulationMarket.compute_endogenous)
+-        generator = output_progress(generator, self.T, start_time)
++        def group_factory(g: Hashable) -> Tuple[PricingGroup, List[Array], List[Array], Iteration, bool, bool, bool]:
++            """Build a pricing group along with arguments used to compute prices and shares."""
++            assert costs is not None and prices is not None and iteration is not None
++            market_ids_g = self._pricing_market_ids[g]
++            markets_g = [
++                SimulationMarket(self, s, self._parameters, self.sigma, self.pi, self.rho, self.beta, self.gamma, delta)
++                for s in market_ids_g
++            ]
++            costs_g = [costs[self._product_market_indices[s]] for s in market_ids_g]
++            prices_g = [prices[self._product_market_indices[s]] for s in market_ids_g]
++            group = PricingGroup(self, g, markets_g)
++            return group, costs_g, prices_g, iteration, constant_costs, compute_gradients, compute_hessians
++
++        # with pricing groups, compute prices (common to all markets in a group) group-by-group, and store results for
++        #   each market in the group (profit gradients and Hessians are keyed by pricing group IDs instead of market IDs)
++        if self.G > 0:
++            self._warn_about_varying_costs(costs)
++            generator = generate_items(self.unique_pricing_ids, group_factory, PricingGroup.compute_endogenous)
++            generator = output_progress(generator, self.G, start_time)
++        else:
++            generator = generate_items(self.unique_market_ids, market_factory, SimulationMarket.compute_endogenous)
++            generator = output_progress(generator, self.T, start_time)
+         for t, (prices_t, shares_t, delta_t, costs_t, stats_t, gradients_t, hessians_t, errors_t) in generator:
+-            data_override['prices'][self._product_market_indices[t]] = prices_t
+-            data_override['shares'][self._product_market_indices[t]] = shares_t
+-            true_delta[self._product_market_indices[t]] = delta_t
+-            true_costs[self._product_market_indices[t]] = costs_t
+-            iteration_stats[t] = stats_t
++            if self.G > 0:
++                for s, prices_s, shares_s, delta_s, costs_s in zip(
++                    self._pricing_market_ids[t], prices_t, shares_t, delta_t, costs_t
++                ):
++                    data_override['prices'][self._product_market_indices[s]] = prices_s
++                    data_override['shares'][self._product_market_indices[s]] = shares_s
++                    true_delta[self._product_market_indices[s]] = delta_s
++                    true_costs[self._product_market_indices[s]] = costs_s
++                    iteration_stats[s] = stats_t
++            else:
++                data_override['prices'][self._product_market_indices[t]] = prices_t
++                data_override['shares'][self._product_market_indices[t]] = shares_t
++                true_delta[self._product_market_indices[t]] = delta_t
++                true_costs[self._product_market_indices[t]] = costs_t
++                iteration_stats[t] = stats_t
+             errors.extend(errors_t)
+ 
+             # compute profit gradient norms to check first order conditions
+@@ -991,12 +1042,12 @@
+         self._validate_fp_type(fp_type)
+         self._validate_error_behavior(error_behavior)
+ 
+-        def market_factory(s: Hashable) -> Tuple[SimulationMarket, Array, Iteration, str, Bounds]:
++        def market_factory(s: Hashable) -> Tuple[SimulationMarket, Array, Iteration, str, Bounds, bool]:
+             """Build a market along with arguments used to compute delta and marginal costs."""
+             assert delta is not None and iteration is not None and shares_bounds is not None
+             market_s = SimulationMarket(self, s, self._parameters, self.sigma, self.pi, self.rho, self.beta)
+             delta_s = delta[self._product_market_indices[s]]
+-            return market_s, delta_s, iteration, fp_type, shares_bounds
++            return market_s, delta_s, iteration, fp_type, shares_bounds, self.G == 0
+ 
+         # compute delta and marginal costs market-by-market
+         true_delta = np.zeros_like(self.xi)
+@@ -1010,6 +1061,20 @@
+             iteration_stats[t] = iteration_stats_t
+             errors.extend(errors_t)
+ 
++        # with pricing groups, compute transformed marginal costs group-by-group at the computed mean utilities
++        if self.G > 0 and true_tilde_costs is not None:
++            for g in self.unique_pricing_ids:
++                market_ids_g = self._pricing_market_ids[g]
++                markets_g = [
++                    SimulationMarket(self, s, self._parameters, self.sigma, self.pi, self.rho, self.beta)
++                    for s in market_ids_g
++                ]
++                delta_g = [true_delta[self._product_market_indices[s]] for s in market_ids_g]
++                tilde_costs_g, errors_g = PricingGroup(self, g, markets_g).safely_compute_synthetic_tilde_costs(delta_g)
++                for s, tilde_costs_s in zip(market_ids_g, tilde_costs_g):
++                    true_tilde_costs[self._product_market_indices[s]] = tilde_costs_s
++                errors.extend(errors_g)
++
+         # compute the exogenous variables, ignoring any numerical errors here that carry over from market computation
+         data_override: Dict[str, Array] = {}
+         with np.errstate(all='ignore'):
+@@ -1045,6 +1110,23 @@
+         output("")
+         output(results)
+         return results
++
++    def _warn_about_varying_costs(self, costs: Array) -> None:
++        """Warn if marginal costs vary across markets for the same product within a pricing group. Prices are common
++        within pricing groups, and equilibrium prices are still well-defined, but estimation with Problem assumes that
++        marginal costs (and hence markups) are common as well.
++        """
++        for g, indices_g in self._product_pricing_indices.items():
++            codes_g = self._pricing_product_indices[indices_g]
++            costs_g = costs[indices_g].flatten()
++            means_g = np.bincount(codes_g, costs_g) / np.bincount(codes_g)
++            if not np.allclose(costs_g, means_g[codes_g], rtol=1e-8, atol=1e-10):
++                warn(
++                    f"Marginal costs vary across markets for at least one product in pricing group '{g}'. Equilibrium "
++                    f"prices are still common within pricing groups, but Problem assumes that marginal costs are also "
++                    f"common within pricing groups. Consider specifying X3 and omega at the pricing group level."
++                )
++                return
+ 
+     @staticmethod
+     def _validate_error_behavior(error_behavior: str) -> None:
+diff -ruN -x __pycache__ /private/tmp/claude-501/-Users-lindi--claude-spares-spare-w8hDUL/172278b6-849c-4b53-a11b-30029b82b202/scratchpad/pristine/pyblp/markets/market.py pyblp/markets/market.py
+--- /private/tmp/claude-501/-Users-lindi--claude-spares-spare-w8hDUL/172278b6-849c-4b53-a11b-30029b82b202/scratchpad/pristine/pyblp/markets/market.py	2026-10-14 17:20:46
++++ pyblp/markets/market.py	2026-11-21 23:50:09
+@@ -733,6 +733,81 @@
+ 
+         return eta, capital_delta_inverse, errors
+ 
++    def compute_capital_delta(
++        self,
++        ownership: Optional[Array] = None,
++        probabilities: Optional[Array] = None,
++        conditionals: Optional[Array] = None,
++    ) -> Array:
++        """Compute this market's capital delta matrix, which is the same matrix that compute_eta inverts. Within a
++        pricing group, these matrices are aggregated across markets (weighted by market size) before being inverted. By
++        default, get an unchanged ownership matrix and use unchanged probabilities.
++        """
++        if ownership is None:
++            ownership = self.get_ownership_matrix()
++        if probabilities is None:
++            probabilities, conditionals = self.compute_probabilities()
++
++        utility_derivatives = self.compute_utility_derivatives('prices')
++        probability_utility_derivatives = probabilities * utility_derivatives
++        capital_lamda_diagonal, capital_delta = self.compute_capital_lamda_gamma(
++            probability_utility_derivatives,
++            probabilities,
++            conditionals,
++        )
++        np.einsum('jj->j', capital_delta)[...] -= capital_lamda_diagonal
++        return ownership * capital_delta.T
++
++    def compute_capital_delta_by_theta_tangents(
++        self,
++        probabilities: Array,
++        conditionals: Optional[Array],
++        probabilities_tangent_mapping: Dict[int, Array],
++        conditionals_tangent_mapping: Dict[int, Optional[Array]],
++        ownership: Optional[Array] = None,
++    ) -> Array:
++        """Compute the J x J x P stack of tangents of this market's capital delta matrix with respect to each parameter
++        in theta. Probability tangents should already incorporate the contribution of xi's dependence on theta. These
++        are the same tangents used by compute_eta_by_theta_jacobian, and within a pricing group they are aggregated
++        across markets before being combined with the group-level eta.
++        """
++        if ownership is None:
++            ownership = self.get_ownership_matrix()
++
++        # compute derivatives of aggregate inclusive values with respect to prices
++        utility_derivatives = self.compute_utility_derivatives('prices')
++        probability_utility_derivatives = probabilities * utility_derivatives
++
++        # compute derivatives of X1 and X2 with respect to prices
++        X1_derivatives = self.compute_X1_derivatives('prices')
++        X2_derivatives = self.compute_X2_derivatives('prices')
++
++        # compute each parameter's tangent
++        tangents = np.zeros((self.J, self.J, self.parameters.P), options.dtype)
++        for p, parameter in enumerate(self.parameters.unfixed):
++            utility_derivatives_tangent = self.compute_utility_derivatives_by_parameter_tangent(
++                parameter, X1_derivatives, X2_derivatives
++            )
++            probability_utility_derivatives_tangent = (
++                probabilities_tangent_mapping[p] * utility_derivatives +
++                probabilities * utility_derivatives_tangent
++            )
++            capital_lamda_diagonal_tangent, capital_delta_tangent = (
++                self.compute_capital_lamda_gamma_by_parameter_tangent(
++                    parameter,
++                    probability_utility_derivatives,
++                    probability_utility_derivatives_tangent,
++                    probabilities,
++                    probabilities_tangent_mapping[p],
++                    conditionals,
++                    conditionals_tangent_mapping[p],
++                )
++            )
++            np.einsum('jj->j', capital_delta_tangent)[...] -= capital_lamda_diagonal_tangent
++            tangents[..., p] = ownership * capital_delta_tangent.T
++
++        return tangents
++
+     def compute_equilibrium_prices(
+         self,
+         costs: Array,
+diff -ruN -x __pycache__ /private/tmp/claude-501/-Users-lindi--claude-spares-spare-w8hDUL/172278b6-849c-4b53-a11b-30029b82b202/scratchpad/pristine/pyblp/markets/pricing_group.py pyblp/markets/pricing_group.py
+--- /private/tmp/claude-501/-Users-lindi--claude-spares-spare-w8hDUL/172278b6-849c-4b53-a11b-30029b82b202/scratchpad/pristine/pyblp/markets/pricing_group.py	1970-01-01 01:00:00
++++ pyblp/markets/pricing_group.py	2026-11-21 23:51:11
+@@ -0,0 +1,500 @@
++"""Supply side computed at the level of pricing groups instead of markets.
++
++A pricing group is a set of demand markets within which each firm sets a single price for each product. The canonical
++example is demand estimated at the municipality-year level when firms set national prices: markets are
++municipality-years and pricing groups are years (or country-years).
++
++Let markets m = 1, ..., M belong to pricing group g, let w_m be the market's share of total market size in the group, and
++let P_m be the selection matrix that maps the group's J_g products into the J_m products available in market m (products
++are matched across markets with the first column of product_ids). Firm f chooses one price for each of its products to
++maximize total profits in the group, sum_m M_m sum_{k in J_f} (p_k - c_k) s_km(p). The first-order conditions are
++
++    sum_m w_m P_m' [s_m + (O_m * ds_m/dp_m') (p_m - c_m)] = 0,
++
++so with costs that are common across markets, the BLP-markup equation becomes
++
++    eta_g = p_g - c_g = Delta_g^{-1} Q_g,    Delta_g = sum_m w_m P_m' Delta_m P_m,    Q_g = sum_m w_m P_m' s_m,
++
++in which Delta_m = -O_m * (ds_m/dp_m)' is the usual market-level matrix that pyBLP inverts. With one market per group
++this is exactly standard pyBLP. Equilibrium prices are computed with a group-level version of the zeta-markup
++contraction of Morrow and Skerlos (2011), which also allows costs to vary across markets within a group:
++
++    p_g <- Lambda_g^{-1} sum_m w_m P_m' [Lambda_m c_m + (O_m * Gamma_m') (p_m - c_m) - s_m].
++"""
++
++from typing import Any, Dict, Hashable, List, Optional, Sequence, Tuple
++
++import numpy as np
++
++from .market import Market
++from .. import exceptions, options
++from ..configurations.iteration import ContractionResults, Iteration
++from ..utilities.algebra import approximately_invert, approximately_solve
++from ..utilities.basics import Array, Bounds, Error, SolverStats, NumericalErrorHandler
++
++
++class PricingGroup(object):
++    """A set of markets within which each firm sets one price per product."""
++
++    g: Hashable
++    markets: List[Market]
++    J: int
++    indices: List[Array]
++    weights: List[float]
++    firm_ids: Array
++    costs_type: str
++
++    def __init__(self, economy: Any, g: Hashable, markets: Sequence[Market]) -> None:
++        """Store the markets in the group along with their group-level product indices and weights."""
++        self.g = g
++        self.markets = list(markets)
++        self.J = economy._pricing_J[g]
++        self.indices = [economy._pricing_product_indices[economy._product_market_indices[m.t]] for m in self.markets]
++        self.weights = [economy._market_weights[m.t] for m in self.markets]
++        self.costs_type = economy.costs_type
++
++        # firm IDs at the group level (from the first market in which each product appears)
++        self.firm_ids = np.full((self.J, 1), None, np.object_)
++        for market, indices in zip(reversed(self.markets), reversed(self.indices)):
++            if market.products.firm_ids.shape[1] > 0:
++                self.firm_ids[indices] = market.products.firm_ids
++
++    def aggregate_vectors(self, vectors: Sequence[Array]) -> Array:
++        """Compute the weighted sum of market-level column vectors at the group level."""
++        aggregated = np.zeros((self.J, 1), options.dtype)
++        for indices, weight, vector in zip(self.indices, self.weights, vectors):
++            aggregated[indices] += weight * vector
++        return aggregated
++
++    def aggregate_matrices(self, matrices: Sequence[Array]) -> Array:
++        """Compute the weighted sum of market-level J_m x J_m (x ...) arrays at the group level."""
++        aggregated = np.zeros((self.J, self.J, *matrices[0].shape[2:]), options.dtype)
++        for indices, weight, matrix in zip(self.indices, self.weights, matrices):
++            aggregated[np.ix_(indices, indices)] += weight * matrix
++        return aggregated
++
++    def average_vectors(self, vectors: Sequence[Array]) -> Array:
++        """Compute the weighted average of market-level column vectors (e.g., prices) at the group level."""
++        totals = np.zeros((self.J, 1), options.dtype)
++        for indices, weight in zip(self.indices, self.weights):
++            totals[indices] += weight
++        return self.aggregate_vectors(vectors) / totals
++
++    def disaggregate(self, vector: Array) -> List[Array]:
++        """Map a group-level vector into each market's products."""
++        return [vector[indices] for indices in self.indices]
++
++    def get_ownership_matrices(
++        self,
++        firm_ids_list: Optional[Sequence[Optional[Array]]] = None,
++        ownership_list: Optional[Sequence[Optional[Array]]] = None,
++    ) -> List[Array]:
++        """Get each market's ownership matrix. By default, use unchanged firm IDs."""
++        matrices = []
++        for m, market in enumerate(self.markets):
++            firm_ids = None if firm_ids_list is None else firm_ids_list[m]
++            ownership = None if ownership_list is None else ownership_list[m]
++            matrices.append(market.get_ownership_matrix(firm_ids, ownership))
++        return matrices
++
++    def compute_eta(
++        self,
++        ownership_matrices: Optional[Sequence[Array]] = None,
++        probabilities_list: Optional[Sequence[Array]] = None,
++        conditionals_list: Optional[Sequence[Optional[Array]]] = None,
++        keep_capital_delta_inverse: bool = False,
++    ) -> Tuple[Array, Optional[Array], List[Error]]:
++        """Compute the group-level markup term in the BLP-markup equation. By default, use unchanged ownership matrices,
++        probabilities, and shares.
++        """
++        errors: List[Error] = []
++        if ownership_matrices is None:
++            ownership_matrices = self.get_ownership_matrices()
++
++        capital_deltas = []
++        for m, market in enumerate(self.markets):
++            probabilities = conditionals = None
++            if probabilities_list is not None:
++                probabilities = probabilities_list[m]
++                conditionals = None if conditionals_list is None else conditionals_list[m]
++            capital_deltas.append(market.compute_capital_delta(ownership_matrices[m], probabilities, conditionals))
++
++        capital_delta = self.aggregate_matrices(capital_deltas)
++        shares = self.aggregate_vectors([m.products.shares for m in self.markets])
++        eta, capital_delta_inverse, eta_errors = solve_eta(capital_delta, shares, keep_capital_delta_inverse)
++        errors.extend(eta_errors)
++        return eta, capital_delta_inverse, errors
++
++    def compute_equilibrium_prices(
++        self,
++        costs_list: Sequence[Array],
++        iteration: Iteration,
++        constant_costs: bool,
++        prices_list: Optional[Sequence[Array]] = None,
++        ownership_matrices: Optional[Sequence[Array]] = None,
++    ) -> Tuple[List[Array], SolverStats]:
++        """Compute equilibrium prices, which are common across markets within the group, by iterating over the
++        group-level zeta-markup equation. By default, use unchanged firm IDs and use unchanged prices as initial values.
++        """
++        if iteration._compute_jacobian:
++            raise ValueError(
++                "With pricing_ids, equilibrium prices must be computed with an iteration routine that does not use "
++                "analytic Jacobians, such as Iteration('simple') or Iteration('squarem')."
++            )
++        if ownership_matrices is None:
++            ownership_matrices = self.get_ownership_matrices()
++        if prices_list is None:
++            prices_list = [m.products.prices for m in self.markets]
++
++        # costs are always constant if they do not depend on shares
++        constant_costs = constant_costs or not any('shares' in f.names for f in self.markets[0]._X3_formulations)
++
++        # derivatives of utilities with respect to prices change during iteration only if they depend on prices
++        formulations = self.markets[0]._X1_formulations + self.markets[0]._X2_formulations
++        prices_dependent = any(s.name == 'prices' for f in formulations for s in f.differentiate('prices').free_symbols)
++        fixed_derivatives = None
++        if not prices_dependent:
++            fixed_derivatives = [m.compute_utility_derivatives('prices') for m in self.markets]
++
++        def contraction(x: Array, iterations: int, evaluations: int) -> ContractionResults:
++            """Compute the next equilibrium prices."""
++            numerator = np.zeros((self.J, 1), options.dtype)
++            capital_lamda_diagonal = np.zeros((self.J, 1), options.dtype)
++            for m, (market, indices, weight) in enumerate(zip(self.markets, self.indices, self.weights)):
++                prices_m = x[indices]
++
++                # update probabilities and shares
++                delta = market.update_delta_with_variable('prices', prices_m)
++                mu = market.update_mu_with_variable('prices', prices_m)
++                probabilities, conditionals = market.compute_probabilities(delta, mu)
++                shares = probabilities @ market.agents.weights
++
++                # optionally update costs
++                costs_m = costs_list[m]
++                if not constant_costs:
++                    costs_m = market.update_costs_with_variable(costs_m, 'shares', shares)
++
++                # compute this market's contribution to the aggregated first-order conditions
++                if fixed_derivatives is None:
++                    utility_derivatives = market.compute_utility_derivatives('prices', prices_m)
++                else:
++                    utility_derivatives = fixed_derivatives[m]
++                probability_utility_derivatives = probabilities * utility_derivatives
++                capital_lamda_diagonal_m, capital_gamma_m = market.compute_capital_lamda_gamma(
++                    probability_utility_derivatives, probabilities, conditionals
++                )
++                capital_lamda_diagonal_m = capital_lamda_diagonal_m[:, None]
++                capital_gamma_tilde_m = ownership_matrices[m] * capital_gamma_m.T
++                numerator[indices] += weight * (
++                    capital_lamda_diagonal_m * costs_m + capital_gamma_tilde_m @ (prices_m - costs_m) - shares
++                )
++                capital_lamda_diagonal[indices] += weight * capital_lamda_diagonal_m
++
++            # bound the diagonal of capital lambda from below to help deal with underflow
++            capital_lamda_inv_diagonal = 1 / capital_lamda_diagonal
++            capital_lamda_inv_diagonal[~np.isfinite(capital_lamda_inv_diagonal)] = 1 / 1e-300
++            updated_x = capital_lamda_inv_diagonal * numerator
++
++            # weight by the diagonal of capital lambda so that termination is based on profit gradients
++            weights = np.abs(capital_lamda_diagonal)
++            return updated_x, weights, None
++
++        # solve the fixed point problem at the group level
++        initial_prices = self.average_vectors(prices_list)
++        prices, stats = iteration._iterate(initial_prices, contraction)
++        return self.disaggregate(prices), stats
++
++    def compute_profit_gradients_and_hessians(
++        self,
++        costs_list: Sequence[Array],
++        prices_list: Sequence[Array],
++        compute_gradients: bool,
++        compute_hessians: bool,
++    ) -> Tuple[Optional[Dict[Hashable, Array]], Optional[Dict[Hashable, Array]]]:
++        """Compute each firm's gradient and Hessian of size-weighted profits summed across the group's markets with
++        respect to its group-level prices.
++        """
++        gradient_contributions = []
++        hessian_contributions = []
++        for market, costs, prices in zip(self.markets, costs_list, prices_list):
++            ownership = market.get_ownership_matrix()
++            if compute_gradients:
++                jacobian = market.compute_profit_jacobian(costs, prices)
++                gradient_contributions.append((ownership * jacobian).sum(axis=0)[:, None])
++            if compute_hessians:
++                hessian = market.compute_profit_hessian(costs, prices)
++                hessian_contributions.append((ownership[..., None] * hessian).sum(axis=0))
++
++        profit_gradients = profit_hessians = None
++        unique_firm_ids = [f for f in np.unique(self.firm_ids[self.firm_ids != None])]  # noqa: E711
++        if compute_gradients:
++            gradient = self.aggregate_vectors(gradient_contributions).flatten()
++            profit_gradients = {f: gradient[self.firm_ids.flat == f] for f in unique_firm_ids}
++        if compute_hessians:
++            hessian = self.aggregate_matrices(hessian_contributions)
++            profit_hessians = {}
++            for f in unique_firm_ids:
++                firm_index = self.firm_ids.flat == f
++                profit_hessians[f] = hessian[firm_index][:, firm_index]
++
++        return profit_gradients, profit_hessians
++
++    def compute_endogenous(
++        self,
++        costs_list: Sequence[Array],
++        prices_list: Sequence[Array],
++        iteration: Iteration,
++        constant_costs: bool,
++        compute_gradients: bool,
++        compute_hessians: bool,
++    ) -> Tuple[
++        List[Array],
++        List[Array],
++        List[Array],
++        List[Array],
++        SolverStats,
++        Optional[Dict[Hashable, Array]],
++        Optional[Dict[Hashable, Array]],
++        List[Error],
++    ]:
++        """Compute endogenous prices (common within the group) and shares, along with the associated delta and costs.
++        Optionally compute firms' group-level profit gradients and Hessians.
++        """
++        errors: List[Error] = []
++        prices_list, stats, price_errors = self.safely_compute_equilibrium_prices(
++            costs_list, iteration, constant_costs, prices_list
++        )
++        errors.extend(price_errors)
++
++        shares_list = []
++        delta_list = []
++        updated_costs_list = []
++        with np.errstate(all='ignore'):
++            for market, costs, prices in zip(self.markets, costs_list, prices_list):
++                shares = market.compute_shares(prices)
++                shares_list.append(shares)
++                delta_list.append(market.update_delta_with_variable('prices', prices))
++                if not constant_costs:
++                    costs = market.update_costs_with_variable(costs, 'shares', shares)
++                updated_costs_list.append(costs)
++
++            profit_gradients, profit_hessians = self.compute_profit_gradients_and_hessians(
++                updated_costs_list, prices_list, compute_gradients, compute_hessians
++            )
++
++        return (
++            prices_list, shares_list, delta_list, updated_costs_list, stats, profit_gradients, profit_hessians, errors
++        )
++
++    @NumericalErrorHandler(exceptions.SyntheticPricesNumericalError)
++    def safely_compute_equilibrium_prices(
++        self,
++        costs_list: Sequence[Array],
++        iteration: Iteration,
++        constant_costs: bool,
++        prices_list: Sequence[Array],
++    ) -> Tuple[List[Array], SolverStats, List[Error]]:
++        """Compute synthetic equilibrium prices, handling any numerical errors."""
++        errors: List[Error] = []
++        prices_list, stats = self.compute_equilibrium_prices(costs_list, iteration, constant_costs, prices_list)
++        if not stats.converged:
++            errors.append(exceptions.SyntheticPricesConvergenceError())
++        return prices_list, stats, errors
++
++    @NumericalErrorHandler(exceptions.SyntheticCostsNumericalError)
++    def safely_compute_synthetic_tilde_costs(self, delta_list: Sequence[Array]) -> Tuple[List[Array], List[Error]]:
++        """Compute synthetic transformed marginal costs at specified mean utilities, handling any numerical errors."""
++        errors: List[Error] = []
++        probabilities_list = []
++        conditionals_list = []
++        for market, delta in zip(self.markets, delta_list):
++            probabilities, conditionals = market.compute_probabilities(delta)
++            probabilities_list.append(probabilities)
++            conditionals_list.append(conditionals)
++        eta, _, eta_errors = self.compute_eta(
++            probabilities_list=probabilities_list, conditionals_list=conditionals_list
++        )
++        errors.extend(eta_errors)
++        tilde_costs_list = []
++        for market, eta_m in zip(self.markets, self.disaggregate(eta)):
++            costs = market.products.prices - eta_m
++            if self.costs_type == 'linear':
++                tilde_costs_list.append(costs)
++            else:
++                assert self.costs_type == 'log'
++                if np.any(costs <= 0):
++                    errors.append(exceptions.NonpositiveSyntheticCostsError())
++                with np.errstate(all='ignore'):
++                    tilde_costs_list.append(np.log(costs))
++        return tilde_costs_list, errors
++
++    @NumericalErrorHandler(exceptions.PostEstimationNumericalError)
++    def safely_compute_costs(
++        self,
++        firm_ids_list: Optional[Sequence[Optional[Array]]] = None,
++        ownership_list: Optional[Sequence[Optional[Array]]] = None,
++    ) -> Tuple[List[Array], List[Error]]:
++        """Estimate marginal costs with the group-level BLP-markup equation, handling any numerical errors."""
++        errors: List[Error] = []
++        ownership_matrices = self.get_ownership_matrices(firm_ids_list, ownership_list)
++        eta, _, eta_errors = self.compute_eta(ownership_matrices)
++        errors.extend(eta_errors)
++        costs_list = [m.products.prices - e for m, e in zip(self.markets, self.disaggregate(eta))]
++        return costs_list, errors
++
++    @NumericalErrorHandler(exceptions.PostEstimationNumericalError)
++    def safely_compute_approximate_equilibrium_prices(
++        self,
++        firm_ids_list: Optional[Sequence[Optional[Array]]],
++        ownership_list: Optional[Sequence[Optional[Array]]],
++        costs_list: Optional[Sequence[Array]],
++    ) -> Tuple[List[Array], List[Error]]:
++        """Estimate approximate equilibrium prices under the assumption that shares and their price derivatives are
++        unaffected by firm ID changes, handling any numerical errors.
++        """
++        errors: List[Error] = []
++        if costs_list is None:
++            costs_list, costs_errors = self.safely_compute_costs()
++            errors.extend(costs_errors)
++        ownership_matrices = self.get_ownership_matrices(firm_ids_list, ownership_list)
++        eta, _, eta_errors = self.compute_eta(ownership_matrices)
++        errors.extend(eta_errors)
++        prices_list = [c + e for c, e in zip(costs_list, self.disaggregate(eta))]
++        return prices_list, errors
++
++    @NumericalErrorHandler(exceptions.PostEstimationNumericalError)
++    def safely_compute_prices(
++        self,
++        iteration: Iteration,
++        constant_costs: bool,
++        firm_ids_list: Optional[Sequence[Optional[Array]]],
++        ownership_list: Optional[Sequence[Optional[Array]]],
++        costs_list: Optional[Sequence[Array]],
++        prices_list: Optional[Sequence[Array]],
++    ) -> Tuple[List[Array], List[Error]]:
++        """Estimate equilibrium prices that are common within the group, handling any numerical errors."""
++        errors: List[Error] = []
++        if costs_list is None:
++            costs_list, costs_errors = self.safely_compute_costs()
++            errors.extend(costs_errors)
++        ownership_matrices = self.get_ownership_matrices(firm_ids_list, ownership_list)
++        prices_list, stats = self.compute_equilibrium_prices(
++            costs_list, iteration, constant_costs, prices_list, ownership_matrices
++        )
++        if not stats.converged:
++            errors.append(exceptions.EquilibriumPricesConvergenceError())
++        return prices_list, errors
++
++
++def solve_eta(
++    capital_delta: Array,
++    shares: Array,
++    keep_capital_delta_inverse: bool = False,
++) -> Tuple[Array, Optional[Array], List[Error]]:
++    """Solve the (group-level) BLP-markup equation, optionally keeping the inverse of capital delta."""
++    errors: List[Error] = []
++    if not keep_capital_delta_inverse:
++        capital_delta_inverse = None
++        eta, replacement = approximately_solve(capital_delta, shares)
++    else:
++        capital_delta_inverse, replacement = approximately_invert(capital_delta)
++        eta = capital_delta_inverse @ shares
++    if replacement:
++        errors.append(exceptions.IntraFirmJacobianInversionError(capital_delta, replacement))
++    return eta, capital_delta_inverse, errors
++
++
++class PricingGroupAccumulator(object):
++    """Accumulator of market-level supply-side contributions to a pricing group during estimation, when markets are
++    solved one at a time (possibly in parallel and in any order).
++    """
++
++    g: Hashable
++    J: int
++    remaining: int
++    capital_delta: Array
++    shares: Array
++    tangents: Optional[Array]
++
++    def __init__(self, economy: Any, g: Hashable, P: int, compute_jacobians: bool) -> None:
++        """Initialize empty aggregates."""
++        self.g = g
++        self.J = economy._pricing_J[g]
++        self.remaining = economy._pricing_market_ids[g].size
++        self.capital_delta = np.zeros((self.J, self.J), options.dtype)
++        self.shares = np.zeros((self.J, 1), options.dtype)
++        self.tangents = np.zeros((self.J, self.J, P), options.dtype) if compute_jacobians else None
++
++    def add(
++        self,
++        indices: Array,
++        weight: float,
++        shares: Array,
++        capital_delta: Array,
++        tangents: Optional[Array],
++    ) -> None:
++        """Add a market's contributions."""
++        self.capital_delta[np.ix_(indices, indices)] += weight * capital_delta
++        self.shares[indices] += weight * shares
++        if self.tangents is not None:
++            assert tangents is not None
++            self.tangents[np.ix_(indices, indices)] += weight * tangents
++        self.remaining -= 1
++
++    @NumericalErrorHandler(exceptions.CostsNumericalError)
++    def safely_compute_tilde_costs(
++        self,
++        prices: Array,
++        product_indices: Array,
++        costs_type: str,
++        costs_bounds: Bounds,
++    ) -> Tuple[Array, Array, Array, Optional[Array], List[Error]]:
++        """Compute transformed marginal costs for all of the group's rows (product-market observations), handling any
++        numerical errors.
++        """
++        errors: List[Error] = []
++        eta, capital_delta_inverse, eta_errors = solve_eta(
++            self.capital_delta, self.shares, keep_capital_delta_inverse=self.tangents is not None
++        )
++        errors.extend(eta_errors)
++        costs = prices - eta[product_indices]
++
++        # clip marginal costs that are outside acceptable bounds
++        clipped_costs = (costs < costs_bounds[0]) | (costs > costs_bounds[1])
++        if clipped_costs.any():
++            costs = np.clip(costs, *costs_bounds)
++
++        # take the log of marginal costs under a log-linear specification
++        if costs_type == 'linear':
++            tilde_costs = costs
++        else:
++            assert costs_type == 'log'
++            if np.any(costs <= 0):
++                errors.append(exceptions.NonpositiveCostsError())
++            with np.errstate(all='ignore'):
++                tilde_costs = np.log(costs)
++
++        return tilde_costs, clipped_costs, eta, capital_delta_inverse, errors
++
++    @NumericalErrorHandler(exceptions.OmegaByThetaJacobianNumericalError)
++    def safely_compute_omega_by_theta_jacobian(
++        self,
++        tilde_costs: Array,
++        eta: Array,
++        capital_delta_inverse: Array,
++        product_indices: Array,
++        costs_type: str,
++    ) -> Tuple[Array, List[Error]]:
++        """Compute the Jacobian (holding gamma fixed) of omega with respect to theta for all of the group's rows,
++        handling any numerical errors. Columns for any unconcentrated parameters in gamma are filled in afterwards.
++        """
++        errors: List[Error] = []
++        assert self.tangents is not None
++        P = self.tangents.shape[2]
++        eta_jacobian = np.zeros((self.J, P), options.dtype)
++        for p in range(P):
++            eta_jacobian[:, [p]] = -(capital_delta_inverse @ (self.tangents[..., p] @ eta))
++        omega_jacobian = -eta_jacobian[product_indices]
++        if costs_type == 'log':
++            omega_jacobian /= np.exp(tilde_costs)
++        return omega_jacobian, errors
+diff -ruN -x __pycache__ /private/tmp/claude-501/-Users-lindi--claude-spares-spare-w8hDUL/172278b6-849c-4b53-a11b-30029b82b202/scratchpad/pristine/pyblp/markets/problem_market.py pyblp/markets/problem_market.py
+--- /private/tmp/claude-501/-Users-lindi--claude-spares-spare-w8hDUL/172278b6-849c-4b53-a11b-30029b82b202/scratchpad/pristine/pyblp/markets/problem_market.py	2026-10-14 17:20:46
++++ pyblp/markets/problem_market.py	2026-11-21 23:51:32
+@@ -28,6 +28,7 @@
+         compute_jacobians: bool,
+         compute_micro_covariances: bool,
+         keep_micro_mappings: bool,
++        pricing_group_mode: bool = False,
+     ) -> Tuple[
+         Array,
+         Array,
+@@ -43,6 +44,7 @@
+         Array,
+         Array,
+         Array,
++        Optional[Tuple[Array, Optional[Array]]],
+         List[Error],
+     ]:
+         """Compute the mean utility for this market that equates market shares to observed values by solving a fixed
+@@ -52,8 +54,15 @@
+         covariance contributions. If there is a supply side, compute transformed marginal costs for this market. Then,
+         if compute_jacobian is True, compute the Jacobian (holding gamma fixed) of omega (equivalently, of transformed
+         marginal costs) with respect to theta.
++
++        If pricing_group_mode is True, prices are set at the level of a pricing group that contains this market, so
++        transformed marginal costs cannot be computed market-by-market. Instead, this market's contributions to the
++        pricing group's aggregated first-order conditions are returned (its capital delta matrix and, if
++        compute_jacobians is True, the tangents of this matrix with respect to theta), and transformed marginal costs
++        and their Jacobian are computed at the group level once all of the group's markets have been solved.
+         """
+         errors: List[Error] = []
++        pricing_contributions = None
+ 
+         # solve the contraction
+         delta, clipped_shares, stats, delta_errors = self.safely_compute_delta(delta, iteration, fp_type, shares_bounds)
+@@ -143,6 +152,22 @@
+             tilde_costs = np.full((self.J, 0), np.nan, options.dtype)
+             omega_jacobian = np.full((self.J, self.parameters.P), np.nan, options.dtype)
+             clipped_costs = np.zeros((self.J, 1), np.bool_)
++        elif pricing_group_mode:
++            assert probabilities is not None
++
++            # compute contributions to the pricing group's first-order conditions (costs are computed at the group level)
++            tilde_costs = np.full((self.J, 1), np.nan, options.dtype)
++            omega_jacobian = np.full((self.J, self.parameters.P), np.nan, options.dtype)
++            clipped_costs = np.zeros((self.J, 1), np.bool_)
++            capital_delta, capital_delta_tangents, pricing_errors = self.safely_compute_pricing_contributions(
++                probabilities,
++                conditionals,
++                probabilities_tangent_mapping,
++                conditionals_tangent_mapping,
++                compute_jacobians,
++            )
++            errors.extend(pricing_errors)
++            pricing_contributions = (capital_delta, capital_delta_tangents)
+         else:
+             assert probabilities is not None
+ 
+@@ -197,6 +222,7 @@
+             tilde_costs,
+             omega_jacobian,
+             clipped_costs,
++            pricing_contributions,
+             errors,
+         )
+ 
+@@ -270,6 +296,27 @@
+             values_mapping,
+             errors,
+         )
++
++    @NumericalErrorHandler(exceptions.CostsNumericalError)
++    def safely_compute_pricing_contributions(
++        self,
++        probabilities: Array,
++        conditionals: Optional[Array],
++        probabilities_tangent_mapping: Dict[int, Array],
++        conditionals_tangent_mapping: Dict[int, Optional[Array]],
++        compute_jacobians: bool,
++    ) -> Tuple[Array, Optional[Array], List[Error]]:
++        """Compute this market's contributions to its pricing group's first-order conditions, handling any numerical
++        errors.
++        """
++        errors: List[Error] = []
++        capital_delta = self.compute_capital_delta(probabilities=probabilities, conditionals=conditionals)
++        capital_delta_tangents = None
++        if compute_jacobians:
++            capital_delta_tangents = self.compute_capital_delta_by_theta_tangents(
++                probabilities, conditionals, probabilities_tangent_mapping, conditionals_tangent_mapping
++            )
++        return capital_delta, capital_delta_tangents, errors
+ 
+     @NumericalErrorHandler(exceptions.CostsNumericalError)
+     def safely_compute_tilde_costs(
+diff -ruN -x __pycache__ /private/tmp/claude-501/-Users-lindi--claude-spares-spare-w8hDUL/172278b6-849c-4b53-a11b-30029b82b202/scratchpad/pristine/pyblp/markets/simulation_market.py pyblp/markets/simulation_market.py
+--- /private/tmp/claude-501/-Users-lindi--claude-spares-spare-w8hDUL/172278b6-849c-4b53-a11b-30029b82b202/scratchpad/pristine/pyblp/markets/simulation_market.py	2026-10-14 17:20:46
++++ pyblp/markets/simulation_market.py	2026-11-21 23:53:15
+@@ -75,13 +75,19 @@
+         iteration: Iteration,
+         fp_type: str,
+         shares_bounds: Bounds,
++        compute_costs: bool = True,
+     ) -> Tuple[Array, Array, SolverStats, List[Error]]:
+-        """Compute delta and transformed marginal costs, which map to the exogenous product characteristics."""
++        """Compute delta and transformed marginal costs, which map to the exogenous product characteristics. With
++        pricing groups, costs are not computed here (compute_costs is False) because they are computed at the group
++        level.
++        """
+         errors: List[Error] = []
+         delta, stats, delta_errors = self.safely_compute_delta(initial_delta, iteration, fp_type, shares_bounds)
+         errors.extend(delta_errors)
+         tilde_costs = np.zeros((self.J, 0), options.dtype)
+-        if self.K3 > 0:
++        if self.K3 > 0 and not compute_costs:
++            tilde_costs = np.full((self.J, 1), np.nan, options.dtype)
++        elif self.K3 > 0:
+             tilde_costs, tilde_costs_errors = self.safely_compute_tilde_costs(delta)
+             errors.extend(tilde_costs_errors)
+         return delta, tilde_costs, stats, errors
+diff -ruN -x __pycache__ /private/tmp/claude-501/-Users-lindi--claude-spares-spare-w8hDUL/172278b6-849c-4b53-a11b-30029b82b202/scratchpad/pristine/pyblp/primitives.py pyblp/primitives.py
+--- /private/tmp/claude-501/-Users-lindi--claude-spares-spare-w8hDUL/172278b6-849c-4b53-a11b-30029b82b202/scratchpad/pristine/pyblp/primitives.py	2026-10-14 17:20:46
++++ pyblp/primitives.py	2026-11-21 23:48:30
+@@ -34,6 +34,13 @@
+         IDs that identify products within markets.
+     clustering_ids : `ndarray`
+         IDs used to compute clustered standard errors.
++    pricing_ids : `ndarray`
++        IDs that associate markets with pricing groups (e.g., years when markets are municipality-years and firms set
++        prices nationally). Firms set one price per product in each pricing group, so the supply side is computed at the
++        pricing group level. Empty if supply is computed market-by-market (the default).
++    market_sizes : `ndarray`
++        Market sizes, used to aggregate quantities and price derivatives across markets within a pricing group. Empty if
++        not specified, in which case markets within a pricing group are weighted equally.
+     lag_indices : `ndarray`
+         Indices of products that correspond to their lags or the current row index to indicate an initial period.
+     ownership : `ndarray`
+@@ -71,6 +78,8 @@
+     nesting_ids: Array
+     product_ids: Array
+     clustering_ids: Array
++    pricing_ids: Array
++    market_sizes: Array
+     lag_indices: Array
+     ownership: Array
+     shares: Array
+@@ -191,6 +200,10 @@
+             if np.unique(clustering_ids).size == 1:
+                 raise ValueError("The clustering_ids field of product_data must have at least two distinct IDs.")
+ 
++        # load pricing group IDs and market sizes, which are used to compute the supply side at the level at which firms
++        #   set prices (for example, national prices across municipality-level markets)
++        pricing_ids, market_sizes = load_pricing_data(product_data, market_ids)
++
+         # load lag indices
+         lag_indices = extract_matrix(product_data, 'lag_indices')
+         if lag_indices is not None:
+@@ -253,6 +266,8 @@
+             'nesting_ids': (nesting_ids, np.object_),
+             'product_ids': (product_ids, np.object_),
+             'clustering_ids': (clustering_ids, np.object_),
++            'pricing_ids': (pricing_ids, np.object_),
++            'market_sizes': (market_sizes, options.dtype),
+             'lag_indices': (lag_indices, np.int64),
+             'ownership': (ownership, options.dtype),
+             'shares': (shares, options.dtype),
+@@ -628,3 +643,31 @@
+         self._X2_formulations = self.products.dtype.fields['X2'][2]
+         self._X3_formulations = self.products.dtype.fields['X3'][2]
+         self._demographics_formulations = self.agents.dtype.fields['demographics'][2]
++
++
++def load_pricing_data(product_data: Mapping, market_ids: Array) -> Tuple[Optional[Array], Optional[Array]]:
++    """Load and validate the pricing_ids and market_sizes fields of product data, which are both optional."""
++    pricing_ids = extract_matrix(product_data, 'pricing_ids')
++    market_sizes = extract_matrix(product_data, 'market_sizes')
++    if pricing_ids is not None and pricing_ids.shape[1] > 1:
++        raise ValueError("The pricing_ids field of product_data must be one-dimensional.")
++    if market_sizes is not None:
++        if market_sizes.shape[1] > 1:
++            raise ValueError("The market_sizes field of product_data must be one-dimensional.")
++        market_sizes = market_sizes.astype(options.dtype)
++        if not np.isfinite(market_sizes).all() or (market_sizes <= 0).any():
++            raise ValueError("The market_sizes field of product_data must consist of positive finite values.")
++
++    # pricing groups and market sizes must be constant within markets
++    for name, values in [('pricing_ids', pricing_ids), ('market_sizes', market_sizes)]:
++        if values is None:
++            continue
++        for t, indices_t in get_indices(market_ids).items():
++            values_t = values[indices_t].flatten()
++            if (values_t != values_t[0]).any():
++                raise ValueError(
++                    f"The {name} field of product_data must be constant within each market, but it varies in market "
++                    f"'{t}'."
++                )
++
++    return pricing_ids, market_sizes
+diff -ruN -x __pycache__ /private/tmp/claude-501/-Users-lindi--claude-spares-spare-w8hDUL/172278b6-849c-4b53-a11b-30029b82b202/scratchpad/pristine/pyblp/results/economy_results.py pyblp/results/economy_results.py
+--- /private/tmp/claude-501/-Users-lindi--claude-spares-spare-w8hDUL/172278b6-849c-4b53-a11b-30029b82b202/scratchpad/pristine/pyblp/results/economy_results.py	2026-10-14 17:20:46
++++ pyblp/results/economy_results.py	2026-11-21 23:55:08
+@@ -12,6 +12,7 @@
+ from ..configurations.integration import Integration
+ from ..configurations.iteration import Iteration
+ from ..markets.economy_results_market import EconomyResultsMarket
++from ..markets.pricing_group import PricingGroup
+ from ..micro import MicroDataset, MicroMoment, Moments
+ from ..parameters import Parameters
+ from ..primitives import Agents, MicroAgents, build_demographics
+@@ -62,6 +63,20 @@
+         integration configuration can be optionally specified to override agent data.
+         """
+ 
++    def _combine_pricing_group_arrays(
++        self,
++        compute_group_results: Callable,
++        market_ids: Array,
++        fixed_args: Sequence = (),
++        market_args: Sequence = (),
++    ) -> Array:
++        """Combine arrays computed at the pricing group level (supply side with pricing_ids). By default, this is not
++        supported.
++        """
++        raise NotImplementedError(
++            "This supply-side method has not been extended to pricing_ids for this type of results."
++        )
++
+     def _select_market_ids(self, market_id: Optional[Any] = None) -> Array:
+         """Select either a single market ID or all unique IDs."""
+         if market_id is None:
+@@ -533,6 +548,15 @@
+         """
+         output("Computing marginal costs ...")
+         market_ids = self._select_market_ids(market_id)
++        if self._economy.G > 0:
++            all_market_ids = self._economy.unique_market_ids
++            firm_ids = self._economy._coerce_optional_firm_ids(firm_ids, all_market_ids)
++            ownership = self._economy._coerce_optional_ownership(ownership, all_market_ids)
++            return self._combine_pricing_group_arrays(
++                PricingGroup.safely_compute_costs,
++                market_ids,
++                market_args=[firm_ids, ownership],
++            )
+         firm_ids = self._economy._coerce_optional_firm_ids(firm_ids, market_ids)
+         ownership = self._economy._coerce_optional_ownership(ownership, market_ids)
+         return self._combine_arrays(
+@@ -577,6 +601,7 @@
+             - :doc:`Tutorial </tutorial>`
+ 
+         """
++        self._economy._require_no_pricing_groups("compute_passthrough")
+         output("Computing passthrough ...")
+         market_ids = self._select_market_ids(market_id)
+         firm_ids = self._economy._coerce_optional_firm_ids(firm_ids, market_ids)
+@@ -705,6 +730,16 @@
+         """
+         output("Solving for approximate equilibrium prices ...")
+         market_ids = self._select_market_ids(market_id)
++        if self._economy.G > 0:
++            all_market_ids = self._economy.unique_market_ids
++            firm_ids = self._economy._coerce_optional_firm_ids(firm_ids, all_market_ids)
++            ownership = self._economy._coerce_optional_ownership(ownership, all_market_ids)
++            costs = self._coerce_optional_costs(costs, all_market_ids)
++            return self._combine_pricing_group_arrays(
++                PricingGroup.safely_compute_approximate_equilibrium_prices,
++                market_ids,
++                market_args=[firm_ids, ownership, costs],
++            )
+         firm_ids = self._economy._coerce_optional_firm_ids(firm_ids, market_ids)
+         ownership = self._economy._coerce_optional_ownership(ownership, market_ids)
+         costs = self._coerce_optional_costs(costs, market_ids)
+@@ -791,6 +826,19 @@
+         """
+         output("Solving for equilibrium prices ...")
+         market_ids = self._select_market_ids(market_id)
++        if self._economy.G > 0:
++            all_market_ids = self._economy.unique_market_ids
++            firm_ids = self._economy._coerce_optional_firm_ids(firm_ids, all_market_ids)
++            ownership = self._economy._coerce_optional_ownership(ownership, all_market_ids)
++            costs = self._coerce_optional_costs(costs, all_market_ids)
++            prices = self._coerce_optional_prices(prices, all_market_ids)
++            iteration = self._economy._coerce_optional_prices_iteration(iteration)
++            return self._combine_pricing_group_arrays(
++                PricingGroup.safely_compute_prices,
++                market_ids,
++                fixed_args=[iteration, constant_costs],
++                market_args=[firm_ids, ownership, costs, prices],
++            )
+         firm_ids = self._economy._coerce_optional_firm_ids(firm_ids, market_ids)
+         ownership = self._economy._coerce_optional_ownership(ownership, market_ids)
+         costs = self._coerce_optional_costs(costs, market_ids)
+@@ -948,6 +996,8 @@
+         market_ids = self._select_market_ids(market_id)
+         prices = self._coerce_optional_prices(prices, market_ids)
+         costs = self._coerce_optional_costs(costs, market_ids)
++        if costs is None and self._economy.G > 0:
++            costs = self.compute_costs(market_id=market_id)
+         return self._combine_arrays(
+             EconomyResultsMarket.safely_compute_markups,
+             market_ids,
+@@ -997,6 +1047,8 @@
+         prices = self._coerce_optional_prices(prices, market_ids)
+         shares = self._coerce_optional_shares(shares, market_ids)
+         costs = self._coerce_optional_costs(costs, market_ids)
++        if costs is None and self._economy.G > 0:
++            costs = self.compute_costs(market_id=market_id)
+         return self._combine_arrays(
+             EconomyResultsMarket.safely_compute_profits,
+             market_ids,
+@@ -1049,6 +1101,8 @@
+         market_ids = self._select_market_ids(market_id)
+         prices = self._coerce_optional_prices(prices, market_ids)
+         costs = self._coerce_optional_costs(costs, market_ids)
++        if costs is None and self._economy.G > 0:
++            costs = self.compute_costs(market_id=market_id)
+         return self._combine_arrays(
+             EconomyResultsMarket.safely_compute_profit_hessian,
+             market_ids,
+@@ -1183,6 +1237,77 @@
+         self._gamma = gamma
+         self._delta = delta
+         self._data_override = data_override
++
++    def _combine_pricing_group_arrays(
++        self,
++        compute_group_results: Callable,
++        market_ids: Array,
++        fixed_args: Sequence = (),
++        market_args: Sequence = (),
++    ) -> Array:
++        """With pricing groups, compute product-level arrays (marginal costs, prices, etc.) for every pricing group that
++        contains at least one of the market IDs, and stack them. Each pricing group is computed by passing fixed_args
++        (identical for all groups) and market_args (lists of each group market's rows of arrays with N rows) to
++        compute_group_results, a PricingGroup method that returns a list of market-level arrays and any errors.
++        """
++        errors: List[Error] = []
++        economy = self._economy
++        start_time = time.time()
++
++        # identify the pricing groups that are needed
++        needed = {economy._market_pricing_ids[t] for t in market_ids}
++        pricing_ids = np.array([g for g in economy.unique_pricing_ids if g in needed], np.object_)
++
++        def group_factory(g: Hashable) -> tuple:
++            """Build a pricing group along with arguments used to compute arrays."""
++            market_ids_g = economy._pricing_market_ids[g]
++            markets_g = [
++                EconomyResultsMarket(
++                    economy,
++                    s,
++                    self._parameters,
++                    self._sigma,
++                    self._pi,
++                    self._rho,
++                    self._beta,
++                    self._gamma,
++                    self._delta,
++                    self._data_override,
++                    agents_override=economy.agents[economy._agent_market_indices[s]],
++                )
++                for s in market_ids_g
++            ]
++            args_g = [
++                None if a is None else [a[economy._product_market_indices[s]] for s in market_ids_g]
++                for a in market_args
++            ]
++            return (PricingGroup(economy, g, markets_g), *fixed_args, *args_g)
++
++        # compute arrays group-by-group
++        combined = np.full((economy.N, 1), np.nan, options.dtype)
++        generator = generate_items(pricing_ids, group_factory, compute_group_results)
++        if pricing_ids.size > 1:
++            generator = output_progress(generator, pricing_ids.size, start_time)
++        for g, (arrays_g, errors_g) in generator:
++            for s, array_s in zip(economy._pricing_market_ids[g], arrays_g):
++                combined[economy._product_market_indices[s]] = array_s
++            errors.extend(errors_g)
++
++        # output a warning about any errors
++        if errors:
++            output("")
++            output(exceptions.MultipleErrors(errors))
++            output("")
++
++        # output how long it took to compute the arrays
++        end_time = time.time()
++        output(f"Finished after {format_seconds(end_time - start_time)}.")
++        output("")
++
++        # preserve the original product order or select the requested market
++        if market_ids.size == economy.T:
++            return combined
++        return combined[np.concatenate([economy._product_market_indices[t] for t in market_ids])]
+ 
+     def _combine_arrays(
+         self,
+diff -ruN -x __pycache__ /private/tmp/claude-501/-Users-lindi--claude-spares-spare-w8hDUL/172278b6-849c-4b53-a11b-30029b82b202/scratchpad/pristine/pyblp/results/problem_results.py pyblp/results/problem_results.py
+--- /private/tmp/claude-501/-Users-lindi--claude-spares-spare-w8hDUL/172278b6-849c-4b53-a11b-30029b82b202/scratchpad/pristine/pyblp/results/problem_results.py	2026-10-14 17:20:46
++++ pyblp/results/problem_results.py	2026-11-21 23:55:29
+@@ -1178,6 +1178,10 @@
+         """
+         errors: List[Error] = []
+ 
++        # bootstrapping with a supply side solves for equilibrium prices market-by-market
++        if self.problem.K3 > 0:
++            self.problem._require_no_pricing_groups("bootstrap with a supply side")
++
+         # keep track of long it takes to bootstrap results
+         output("Bootstrapping results ...")
+         start_time = time.time()
+@@ -1424,6 +1428,10 @@
+ 
+         """
+         errors: List[Error] = []
++
++        # optimal instruments with a supply side solve for equilibrium prices and costs market-by-market
++        if self.problem.K3 > 0:
++            self.problem._require_no_pricing_groups("compute_optimal_instruments with a supply side")
+ 
+         # keep track of long it takes to compute optimal instruments for theta
+         output("Computing optimal instruments for theta ...")
+diff -ruN -x __pycache__ /private/tmp/claude-501/-Users-lindi--claude-spares-spare-w8hDUL/172278b6-849c-4b53-a11b-30029b82b202/scratchpad/pristine/pyblp/version.py pyblp/version.py
+--- /private/tmp/claude-501/-Users-lindi--claude-spares-spare-w8hDUL/172278b6-849c-4b53-a11b-30029b82b202/scratchpad/pristine/pyblp/version.py	2026-10-14 17:20:46
++++ pyblp/version.py	2026-11-22 00:03:09
+@@ -1,3 +1,3 @@
+ """Current package version."""
+ 
+-__version__ = '1.3.0'
++__version__ = '1.3.0+pricing_groups'

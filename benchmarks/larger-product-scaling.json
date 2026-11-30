@@ -1,0 +1,42 @@
+{
+  "scope": "Fixed-parameter one-step GMM objective + analytic gradient + clustered covariance, one BLAS thread; not optimization, Monte Carlo, or proof of scaling at hundreds of products.",
+  "cases": [
+    {
+      "municipalities": 100,
+      "years": 1,
+      "products_per_group": 60,
+      "agents_per_market": 100,
+      "markets": 100,
+      "rows": 5423,
+      "group_product_count": 60,
+      "simulation_seconds": 0.7573630833067,
+      "setup_seconds": 0.034077875316143036,
+      "warmup_evaluation_seconds": 1.9760244162753224,
+      "evaluation_seconds": [
+        1.827175416983664,
+        1.8891844167374074
+      ],
+      "median_evaluation_seconds": 1.8581799168605357,
+      "true_cost_max_abs_error": 1.879385536085465e-12,
+      "peak_rss_process_bytes": 302317568
+    },
+    {
+      "municipalities": 500,
+      "years": 1,
+      "products_per_group": 60,
+      "agents_per_market": 100,
+      "markets": 500,
+      "rows": 26999,
+      "group_product_count": 60,
+      "simulation_seconds": 3.9231631248258054,
+      "setup_seconds": 0.16469050012528896,
+      "warmup_evaluation_seconds": 9.273193708155304,
+      "evaluation_seconds": [
+        9.716649624984711
+      ],
+      "median_evaluation_seconds": 9.716649624984711,
+      "true_cost_max_abs_error": 2.8399504969911504e-12,
+      "peak_rss_process_bytes": 489209856
+    }
+  ]
+}

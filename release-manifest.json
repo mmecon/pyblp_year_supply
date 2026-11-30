@@ -1,0 +1,339 @@
+{
+  "project": "pyblp_year_supply",
+  "intended_repository": "https://github.com/mmecon/pyblp_year_supply",
+  "status": "Release source manifest",
+  "file_count": 66,
+  "bytes": 6621385,
+  "files": [
+    {
+      "path": ".github/workflows/checks.yml",
+      "sha256": "92ed6552fe129243b0776f77ec126d41e04ce1a42fc72306a69935b757c97a98",
+      "size": 600
+    },
+    {
+      "path": ".gitignore",
+      "sha256": "df34f5a29119c0aabda1666ebeefab04fa71159d9f6ecba1f8eb6d065c79341e",
+      "size": 98
+    },
+    {
+      "path": "CITATION.cff",
+      "sha256": "06607e3fd5640719ff0fd47e4b1f448fe6fb20996a4ab24bec4ffbebab0bfa29",
+      "size": 639
+    },
+    {
+      "path": "LICENSE.txt",
+      "sha256": "c95d48405906b8174b92635bf338bf5d868d3a170dfa05e3768438e0d8c6f10f",
+      "size": 1157
+    },
+    {
+      "path": "NOTICE.md",
+      "sha256": "b87aea495492c0d382e75d6fb03ae2392c9bff812b20a66e75a99cf8d7cc2d2c",
+      "size": 886
+    },
+    {
+      "path": "README.md",
+      "sha256": "fa3d4133ab6c2a3c308d6ce1beaac9a501b9e5404746f8e52ae6808a2fb221cd",
+      "size": 7050
+    },
+    {
+      "path": "UPSTREAM_LICENSE.txt",
+      "sha256": "c0f642c4592b81a63a681f93ed069cbdaaa88801909a91a35e75391370061563",
+      "size": 1077
+    },
+    {
+      "path": "benchmarks/equivalence-parallel.json",
+      "sha256": "7b16eedab6c1c8a86faedea1e68130ae2d75c4febbcaf1dbefa03cb7def77b25",
+      "size": 365
+    },
+    {
+      "path": "benchmarks/installed-smoke.json",
+      "sha256": "69e64092e73ad0c86db083268c720cf62d8044ef8d94c40517b594ceb62949f4",
+      "size": 302
+    },
+    {
+      "path": "benchmarks/larger-product-scaling.json",
+      "sha256": "11e31469bc24e2114f82b37717b910a0d0e93c2c83490999f9099b61111b26d5",
+      "size": 1364
+    },
+    {
+      "path": "benchmarks/municipality-scaling.json",
+      "sha256": "ae0822631add44e77028c9f6334f42cd2eb6367e06de53ed268e8e3b4c977e01",
+      "size": 3996
+    },
+    {
+      "path": "docs/development-notes.md",
+      "sha256": "27cb1a99e3c53613aa10e63964b2ca7cf1296d3584a972bb3677fa44b0ba5e37",
+      "size": 10758
+    },
+    {
+      "path": "docs/pricing_groups.patch",
+      "sha256": "48e9928289bafb35147ede4509f76fc2a21cd1d20d9fd191378d102e9ed389da",
+      "size": 79854
+    },
+    {
+      "path": "examples/national_pricing.py",
+      "sha256": "23e46c3bf5f44db4c627581c57f6a88043d4af21ef838e458158e388d7b236cf",
+      "size": 1182
+    },
+    {
+      "path": "pyblp/__init__.py",
+      "sha256": "954fc8b0c5b446fb03d3561975b64a9873bd51baa0a08587c463b7ef10f5df8a",
+      "size": 1862
+    },
+    {
+      "path": "pyblp/configurations/__init__.py",
+      "sha256": "14427377019e4525a6b00271b6d53656e154faaa6ea7570cbf9cf5ef5a2bd8db",
+      "size": 29
+    },
+    {
+      "path": "pyblp/configurations/formulation.py",
+      "sha256": "62c2f9f3d16245414ab373e291cd909dc9086b28c225a3bd162070ef7edf64a6",
+      "size": 28274
+    },
+    {
+      "path": "pyblp/configurations/integration.py",
+      "sha256": "33a7db3ea28769ac15b4d314bad4986ba77fe0ee04f6699249e772c436cd06f0",
+      "size": 45899
+    },
+    {
+      "path": "pyblp/configurations/iteration.py",
+      "sha256": "b1482eec61874cbe246b7b62d62913d170652b8d5eae33a57825973a55964fc7",
+      "size": 22024
+    },
+    {
+      "path": "pyblp/configurations/optimization.py",
+      "sha256": "25dcc1b7dd61ae1a2989955b90dd09a944ff15822aa1923a6eb4df2116d0d91d",
+      "size": 40011
+    },
+    {
+      "path": "pyblp/construction.py",
+      "sha256": "86a1d8a38215b0ca0257c0bc20f84eacdb07c0f078cb6b4bd86a2af9db950e8b",
+      "size": 25496
+    },
+    {
+      "path": "pyblp/data/__init__.py",
+      "sha256": "e63e4d643d4f94e29fdcc32fd2731180fe16aa9d92349286f8161d9fb49bfbda",
+      "size": 3935
+    },
+    {
+      "path": "pyblp/data/blp_agents.csv",
+      "sha256": "40d0c6c0fcdaf6ae2b238f89d4ae7674f9419c81191908bd5c0cf86605a05cc8",
+      "size": 497475
+    },
+    {
+      "path": "pyblp/data/blp_products.csv",
+      "sha256": "d203985e5caf6fbcf518ef4ca81748b06f749a3822277dddf8e77bc004859a01",
+      "size": 763369
+    },
+    {
+      "path": "pyblp/data/nevo_agents.csv",
+      "sha256": "9e8999b0b7596ba78d44f8bacc299efa14d88288a464dbc17599a0c571df1204",
+      "size": 325231
+    },
+    {
+      "path": "pyblp/data/nevo_products.csv",
+      "sha256": "7e1c812f9147d20f24cf0f693714613b5a9dc774286ce96fa183bb6b04ebf206",
+      "size": 639905
+    },
+    {
+      "path": "pyblp/data/petrin_agents.csv",
+      "sha256": "9542ae0239c500f2082c0174aa637a22534ce106c8f0e75ce848623952ee75dc",
+      "size": 2190388
+    },
+    {
+      "path": "pyblp/data/petrin_covariances.csv",
+      "sha256": "71d8376a33583721a41a8fe32bf682a1cc5cbac6262172b668f3dca3a62b1418",
+      "size": 2365
+    },
+    {
+      "path": "pyblp/data/petrin_products.csv",
+      "sha256": "f224cb11de3f41904fee159037a6b2fb1429277082efa5c1574d9164e815bc12",
+      "size": 1076160
+    },
+    {
+      "path": "pyblp/data/petrin_values.csv",
+      "sha256": "8311f8b0b4fb40fdc3cf4db2de54292c56543d3b9db91186a5d903c6865433ad",
+      "size": 182
+    },
+    {
+      "path": "pyblp/economies/__init__.py",
+      "sha256": "fa10b8def59b4e14d57f7a2f44dec28ee97ffb27fd3d88ee73323c31ade2822b",
+      "size": 42
+    },
+    {
+      "path": "pyblp/economies/economy.py",
+      "sha256": "87d19e88b006e67102506dc7a68ec42d27860c3c3b29260f669bfef50bb180f9",
+      "size": 27318
+    },
+    {
+      "path": "pyblp/economies/problem.py",
+      "sha256": "3e1185ffccf5a1858f338ed989ef030395925d15849c52228c4ed54166cdbbfd",
+      "size": 139587
+    },
+    {
+      "path": "pyblp/economies/simulation.py",
+      "sha256": "938019ccb282aa099b67158615112b25d7e9854e32a9798ba4825da9b10b7f3a",
+      "size": 64779
+    },
+    {
+      "path": "pyblp/exceptions.py",
+      "sha256": "75c972d5920b8ed7e7625fc6b4d58f6d2c0c9ee3094362a937f2b9d3e1c20954",
+      "size": 12633
+    },
+    {
+      "path": "pyblp/markets/__init__.py",
+      "sha256": "a98e48abb9ecc475e8db1034596b1be2c635d6d1f6fcb66c6f3bf77f4b459818",
+      "size": 51
+    },
+    {
+      "path": "pyblp/markets/economy_results_market.py",
+      "sha256": "12257958610dd9741e266957a42146dd8937cd0d5cafcbc4371874c1e706d697",
+      "size": 28344
+    },
+    {
+      "path": "pyblp/markets/market.py",
+      "sha256": "d9e6c2b9b29fba9f7a8f1d1641852a3b0aa6d1d2cb25aaf2e96e739bc804a9a3",
+      "size": 107489
+    },
+    {
+      "path": "pyblp/markets/pricing_group.py",
+      "sha256": "1251bf96d3ebe390df1cdf14146932127d7d53c932e1cbbc28f400c6237ee629",
+      "size": 24013
+    },
+    {
+      "path": "pyblp/markets/problem_market.py",
+      "sha256": "69f0fe21331ea6aaafc8fc13f59a1d564f46547f52cb2e3464f21a7a9a6da5b2",
+      "size": 15840
+    },
+    {
+      "path": "pyblp/markets/simulation_market.py",
+      "sha256": "7d3e1e9824e1db5b12ddc592f2df6ccf5f7430879d3b5ebb31d1824ac988e4af",
+      "size": 6617
+    },
+    {
+      "path": "pyblp/micro.py",
+      "sha256": "d9d4638c149947196c9af79b241e5fe7c041701ad39daf0cc37d79c3d4dfa708",
+      "size": 24827
+    },
+    {
+      "path": "pyblp/options.py",
+      "sha256": "844825ee5822b169157109b4e48abca25e1ffc5d76b251c9083d312e37520bf6",
+      "size": 9892
+    },
+    {
+      "path": "pyblp/parameters.py",
+      "sha256": "64b5a313faa6696a2af0ac97cb48a5c2b65fd95a648020c6915ae57baf17853d",
+      "size": 31924
+    },
+    {
+      "path": "pyblp/primitives.py",
+      "sha256": "790d0efb4100b7f064b797cdebf519234f205eb14434a02b32b87346e311dfd8",
+      "size": 33682
+    },
+    {
+      "path": "pyblp/results/__init__.py",
+      "sha256": "2058c84e43eff387e08ca51cabfeba289a7ac6b2461c6e90577a085eb094186d",
+      "size": 34
+    },
+    {
+      "path": "pyblp/results/bootstrapped_results.py",
+      "sha256": "9b81888c6e280fef2091d0299c86a0e74b263790d011dd42a01252661e8700cf",
+      "size": 17059
+    },
+    {
+      "path": "pyblp/results/economy_results.py",
+      "sha256": "6181117583cde647420680ffbf6983e757ff9ac37d37aa4ea0bdcaf7d5c3ead9",
+      "size": 96984
+    },
+    {
+      "path": "pyblp/results/importance_sampling_results.py",
+      "sha256": "955c3f6f4c61f8ec2085b1582153998b236e6782d224f496ee8eddaaf123a66b",
+      "size": 6703
+    },
+    {
+      "path": "pyblp/results/optimal_instrument_results.py",
+      "sha256": "c4128a686b8732aca9316beec9e1d197ffa220c44f12bb330690b82005d7b024",
+      "size": 21972
+    },
+    {
+      "path": "pyblp/results/problem_results.py",
+      "sha256": "fb3c61bcf288a3a98272f938b80eaab102f28c35e381e1f8beff57ee420496e3",
+      "size": 88658
+    },
+    {
+      "path": "pyblp/results/simulation_results.py",
+      "sha256": "703eb78b5813ef04aa1c2b9a550c4841991b6f4b89330369be8fc0e616c2408c",
+      "size": 19122
+    },
+    {
+      "path": "pyblp/utilities/__init__.py",
+      "sha256": "2b601ce43d426714fb72f40a1473b6b6b8df072a31a5b116794dad04898dbf06",
+      "size": 29
+    },
+    {
+      "path": "pyblp/utilities/algebra.py",
+      "sha256": "5c0e9758fd72bd740adf321b396fa0a4e780b1ed2f14db48039a9b61f5450b0e",
+      "size": 8663
+    },
+    {
+      "path": "pyblp/utilities/basics.py",
+      "sha256": "80944b4fdf3220003d0a2c2b3dc0b2ad63577a231f8830da86665e84fe647585",
+      "size": 25823
+    },
+    {
+      "path": "pyblp/utilities/statistics.py",
+      "sha256": "57c519cb224550b86984269b3f0b661bfe8f4d5f9c51c8347405bdf62e0ce97c",
+      "size": 6574
+    },
+    {
+      "path": "pyblp/version.py",
+      "sha256": "0bd01d8b4a950895e8cbad3e00c8bdfdfb3ccc7054a357fec42311b09bc24a9d",
+      "size": 91
+    },
+    {
+      "path": "pyproject.toml",
+      "sha256": "730608a491442051c4d3f609031945c42f381ecc311b52217e96c0c7adf2f5b3",
+      "size": 931
+    },
+    {
+      "path": "tests/check_estimation.py",
+      "sha256": "f50990613f893ec65781fd8ed6f5caf0b335ac5e6a71a58252900afeec864bb9",
+      "size": 5775
+    },
+    {
+      "path": "tests/check_parallel.py",
+      "sha256": "2abbb97da49a0b47ed19529b299fcac9b324d31b6a4da2d56435e1e2671b7e98",
+      "size": 2026
+    },
+    {
+      "path": "tests/check_simulation.py",
+      "sha256": "73c05270afb2053701fbddf1ebcbab4f571ba197406768e0a75d29d25a669d33",
+      "size": 3886
+    },
+    {
+      "path": "tests/monte_carlo.py",
+      "sha256": "a73cb3a99a534d84dc68f28ccff447d40cdaefe51aa1486f3e8be8d9a77d5ab9",
+      "size": 4316
+    },
+    {
+      "path": "tests/monte_carlo_output.txt",
+      "sha256": "9ba831b983930b636b4513f61d9b3686e2c809d9c6458840ae7e3a44d33d15a8",
+      "size": 1633
+    },
+    {
+      "path": "tests/national_pricing_dgp.py",
+      "sha256": "7cc6b1012102dfc41f18afba82df68cb85af07572d414b2082c87e7d596a2df3",
+      "size": 6210
+    },
+    {
+      "path": "tests/release_smoke.py",
+      "sha256": "494f350c388c11e40469baa37d47c0fc7cda76f3a9f391db05c027746b436883",
+      "size": 2573
+    },
+    {
+      "path": "tests/smoke_equivalence.py",
+      "sha256": "d1d7c841713ad3c7bc71e640f18a1531c3e9ee299930b8f1f3c3e182caba7327",
+      "size": 3352
+    }
+  ]
+}

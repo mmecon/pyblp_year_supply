@@ -1,0 +1,14 @@
+{
+  "smoke_equivalence.py": {
+    "status": "passed",
+    "seconds": 2.247671375051141,
+    "reported_comparisons": 13,
+    "maximum_reported_absolute_difference": 1.78e-15
+  },
+  "check_parallel.py": {
+    "status": "passed",
+    "seconds": 4.262160916812718,
+    "reported_comparisons": 5,
+    "maximum_reported_absolute_difference": 1.3322676295501878e-15
+  }
+}

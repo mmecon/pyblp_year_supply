@@ -1,0 +1,9 @@
+{
+  "status": "passed",
+  "version": "1.3.0+pricing.groups.1",
+  "cost_error": 5.385469847851709e-12,
+  "observed_price_error": 6.661338147750939e-16,
+  "scaled_gradient_error": 7.520251142692511e-08,
+  "merger_national_dispersion": 0.0,
+  "national_profit_derivative_scaled": 3.5689825828944776e-10
+}
